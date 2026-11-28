@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Süper Macera</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101d31;color:#faf5dd;font:17px system-ui}main{width:min(960px,100%);margin:auto;padding:18px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{margin:5px 0;font-size:clamp(26px,6vw,48px);letter-spacing:-.04em}dl{display:flex;gap:18px;margin:12px 0}dt{font-size:13px;color:#bdd4e5}dd{margin:0;font-weight:800}canvas{width:100%;display:block;border:2px solid #86aab4;border-radius:22px;background:#ffbc87;touch-action:none}footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}button{font:inherit;font-weight:800;min-height:48px;padding:10px 20px;border:0;border-radius:14px;background:#ffd779;color:#25233c;cursor:pointer}button:focus-visible,canvas:focus-visible{outline:3px solid #95ebce;outline-offset:3px}button:disabled{opacity:.45}p{margin:8px 0;color:#d8e7ed}
+</style>
+<main>
+<header><h1>Süper Macera</h1><dl><div><dt>Mesafe</dt><dd id="distance">0 m</dd></div><div><dt>Kristal</dt><dd id="gems">0</dd></div><div><dt>Rekor</dt><dd id="best">0 m</dd></div></dl></header>
+<canvas width="840" height="400" id="game" tabindex="0" aria-label="Sonsuz platform parkuru. Zıplamak için dokun veya boşluk tuşuna bas."></canvas>
+<footer><button id="start">Koşuya başla</button><button id="jump" disabled>Zıpla ↑</button><button id="pause" disabled>Duraklat</button></footer>
+<p id="status" role="status">Lumo’yla gökyüzü köprülerinde koş. Boşlukları aş ve kristalleri topla.</p>
+</main>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const canvas=byId('game'),ctx=canvas.getContext('2d');
+const start=byId('start'),jump=byId('jump'),pause=byId('pause'),status=byId('status');
+const actor={x:145,y:292,vy:0,grounded:true};
+const platforms=[],crystals=[];
+let phase='ready',offset=0,count=0,best=0,last,buffer=0;
+try{best=Math.max(0,Number(localStorage.getItem('super-macera-best'))||0)}catch{}
+const distance=()=>Math.floor(offset/40);
+function stats(){
+ byId('distance').textContent=distance()+' m';byId('gems').textContent=count;
+ byId('best').textContent=Math.max(best,distance())+' m';
+}
+function reset(){
+ offset=0;count=0;buffer=0;last=undefined;
+ Object.assign(actor,{y:292,vy:0,grounded:true});
+ platforms.splice(0,platforms.length,{x:0,w:530,y:320});crystals.length=0;
+ for(let x=240;x<460;x+=50)crystals.push({x,y:286});
+ extend();stats();
+}
+function extend(){
+ while(platforms.at(-1).x+platforms.at(-1).w<offset+1050){
+  const from=platforms.at(-1);
+  const width=240+Math.random()*170;
+  const gap=90+Math.random()*38;
+  const y=Math.max(265,Math.min(330,from.y+(Math.random()-.5)*56));
+  const x=from.x+from.w+gap;
+  platforms.push({x,w:width,y});
+  for(let i=0;i<3;i++)crystals.push({x:x+55+i*48,y:y-38-(i===1?20:0)});
+ }
+}
+function begin(){
+ reset();phase='running';start.textContent='Yeniden başla';jump.disabled=false;pause.disabled=false;pause.textContent='Duraklat';
+ status.textContent='Bir boşluğa yaklaşınca zıpla.';
+}
+function requestJump(){
+ if(phase==='running')buffer=.12;
+}
+function togglePause(){
+ if(phase==='running'){phase='paused';pause.textContent='Sürdür';status.textContent='Koşu duraklatıldı.'}
+ else if(phase==='paused'){phase='running';last=undefined;pause.textContent='Duraklat';status.textContent='Parkur devam ediyor.'}
+}
+start.onclick=begin;jump.onclick=requestJump;pause.onclick=togglePause;
+canvas.onpointerdown=requestJump;
+window.addEventListener('keydown',e=>{
+ if(e.target.tagName==='BUTTON'||e.repeat)return;
+ if(e.code==='Space'||e.code==='ArrowUp'){e.preventDefault();requestJump()}
+ if(e.code==='Escape')togglePause();
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&phase==='running')togglePause()});
+function advance(dt){
+ const speed=Math.min(465,285+offset/95);
+ if(buffer>0&&actor.grounded){actor.vy=-650;actor.grounded=false;buffer=0}
+ buffer=Math.max(0,buffer-dt);
+ const oldBottom=actor.y+28;
+ offset+=speed*dt;actor.vy+=1550*dt;actor.y+=actor.vy*dt;actor.grounded=false;
+ const x=offset+actor.x;
+ if(actor.vy>=0){
+  for(const p of platforms){
+   if(x+11>p.x&&x-11<p.x+p.w&&oldBottom<=p.y+.01&&actor.y+28>=p.y){
+    actor.y=p.y-28;actor.vy=0;actor.grounded=true;break;
+   }
+  }
+ }
+ for(const c of crystals){
+  if(!c.taken&&Math.hypot(x-c.x,actor.y+13-c.y)<25){c.taken=true;count++}
+ }
+ extend();
+ while(platforms[0].x+platforms[0].w<offset-40)platforms.shift();
+ while(crystals.length&&crystals[0].x<offset-40)crystals.shift();
+ stats();
+ if(actor.y>430){
+  phase='over';jump.disabled=true;pause.disabled=true;
+  if(distance()>best){best=distance();try{localStorage.setItem('super-macera-best',String(best))}catch{}}
+  status.textContent='Koşu bitti. '+distance()+' m koştun, '+count+' kristal topladın.';
+ }
+}
+function draw(){
+ const sky=ctx.createLinearGradient(0,0,0,400);sky.addColorStop(0,'#f69683');sky.addColorStop(1,'#ffdf9a');ctx.fillStyle=sky;ctx.fillRect(0,0,840,400);
+ ctx.fillStyle='#fff1bc';ctx.beginPath();ctx.arc(645,90,53,0,Math.PI*2);ctx.fill();
+ for(let layer=0;layer<2;layer++){
+  ctx.fillStyle=layer?'#537e85':'#a17f92';
+  ctx.beginPath();ctx.moveTo(0,400);
+  for(let x=0;x<=840;x+=8){const px=x+offset*(layer?.24:.12);ctx.lineTo(x,260+35*layer+Math.sin(px/100)*36+Math.cos(px/56)*18)}
+  ctx.lineTo(840,400);ctx.fill();
+ }
+ for(const p of platforms){
+  const x=p.x-offset;ctx.fillStyle='#34365c';ctx.fillRect(x,p.y,p.w,400-p.y);
+  ctx.fillStyle='#83d5a8';ctx.fillRect(x,p.y,p.w,9);
+  ctx.fillStyle='#6a6580';for(let j=18;j<p.w;j+=39){ctx.fillRect(x+j,p.y+23,17,3)}
+ }
+ for(const c of crystals){
+  if(c.taken)continue;
+  ctx.save();ctx.translate(c.x-offset,c.y);ctx.fillStyle='#ffe072';ctx.strokeStyle='#83536e';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(0,-12);ctx.lineTo(9,0);ctx.lineTo(0,12);ctx.lineTo(-9,0);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+ }
+ const {x,y}=actor;
+ ctx.fillStyle='#e96d57';ctx.fillRect(x-29,y+10,19,7);
+ ctx.fillStyle='#244351';ctx.beginPath();ctx.roundRect(x-13,y,27,27,9);ctx.fill();
+ ctx.fillStyle='#b7f6da';ctx.fillRect(x-5,y+7,16,8);
+ ctx.fillStyle='#244351';ctx.fillRect(x+5,y+8,3,5);
+ ctx.fillStyle='#ffe697';ctx.fillRect(x-9,y+24,8,4);ctx.fillRect(x+5,y+24,8,4);
+}
+function frame(now){
+ const dt=last===undefined?0:Math.min(.025,(now-last)/1000);last=now;
+ if(phase==='running'&&dt)advance(dt);
+ draw();requestAnimationFrame(frame);
+}
+reset();requestAnimationFrame(frame);
+</script>
+</html>
