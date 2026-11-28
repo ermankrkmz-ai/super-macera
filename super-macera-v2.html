@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Süper Macera V2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101d31;color:#faf5dd;font:17px system-ui}main{width:min(960px,100%);margin:auto;padding:18px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{margin:5px 0;font-size:clamp(26px,6vw,48px);letter-spacing:-.04em}dl{display:flex;gap:18px;margin:12px 0}dt{font-size:13px;color:#bdd4e5}dd{margin:0;font-weight:800}canvas{width:100%;display:block;border:2px solid #86aab4;border-radius:22px;background:#ffbc87;touch-action:none}#left,#right,#jump{touch-action:none;user-select:none;-webkit-user-select:none}footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}button{font:inherit;font-weight:800;min-height:48px;padding:10px 20px;border:0;border-radius:14px;background:#ffd779;color:#25233c;cursor:pointer}button:focus-visible,canvas:focus-visible{outline:3px solid #95ebce;outline-offset:3px}button:disabled{opacity:.45}p{margin:8px 0;color:#d8e7ed}
+</style>
+<main>
+<header><h1>Süper Macera</h1><dl><div><dt>Mesafe</dt><dd id="distance">0 m</dd></div><div><dt>Kristal</dt><dd id="gems">0</dd></div><div><dt>Rekor</dt><dd id="best">0 m</dd></div></dl></header>
+<canvas width="840" height="400" id="game" tabindex="0" aria-label="Sonsuz platform parkuru. Zıplamak için dokun veya boşluk tuşuna bas."></canvas>
+<footer><button id="start">Koşuya başla</button><button id="left" disabled aria-label="Sol">← Sol</button><button id="right" disabled aria-label="Sağ">Sağ →</button><button id="jump" disabled>Zıpla ↑</button><button id="pause" disabled>Duraklat</button></footer>
+<p id="status" role="status">Sol ve Sağ ile yürü. Hareket ederken Zıpla’ya dokunarak boşlukları aş.</p>
+</main>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const canvas=byId('game'),ctx=canvas.getContext('2d');
+const start=byId('start'),jump=byId('jump'),pause=byId('pause'),status=byId('status');
+const actor={x:145,y:292,vy:0,grounded:true};
+const platforms=[],crystals=[],obstacles=[];
+const directions={left:new Set(),right:new Set()};
+let furthest=0;
+let platformIndex=0,clock=0;
+let phase='ready',offset=0,count=0,best=0,last,buffer=0;
+try{best=Math.max(0,Number(localStorage.getItem('super-macera-best'))||0)}catch{}
+const distance=()=>Math.floor(furthest/40);
+function stats(){
+ byId('distance').textContent=distance()+' m';byId('gems').textContent=count;
+ byId('best').textContent=Math.max(best,distance())+' m';
+}
+function reset(){
+ offset=0;furthest=0;count=0;buffer=0;last=undefined;clearDirections();clock=0;platformIndex=0;obstacles.length=0;
+ Object.assign(actor,{y:292,vy:0,grounded:true});
+ platforms.splice(0,platforms.length,{x:0,w:530,y:320});crystals.length=0;
+ obstacles.push({kind:"crate",x:378,y:320,w:32,h:29});
+ for(const x of [240,290,450])crystals.push({x,y:286});
+ extend();stats();
+}
+function extend(){
+ while(platforms.at(-1).x+platforms.at(-1).w<offset+1050){
+  const from=platforms.at(-1);
+  const width=310+Math.random()*150;
+  const gap=90+Math.random()*38;
+  const y=Math.max(265,Math.min(330,from.y+(Math.random()-.5)*56));
+  const x=from.x+from.w+gap;
+  platforms.push({x,w:width,y});
+  platformIndex++;
+  if(platformIndex%2===0){
+   const kind=['stone','roller','crates','drone'][(platformIndex/2-1)%4];
+   const [w,h]=({stone:[44,36],roller:[36,31],crates:[58,48],drone:[46,27]})[kind];
+   obstacles.push({kind,x:x+width*.57,y,w,h});
+   crystals.push({x:x+62,y:y-35},{x:x+width-52,y:y-35});
+  }else{
+   for(let i=0;i<3;i++)crystals.push({x:x+55+i*48,y:y-38-(i===1?20:0)});
+  }
+ }
+}
+function begin(){
+ reset();phase='running';start.textContent='Yeniden başla';jump.disabled=false;byId('left').disabled=false;byId('right').disabled=false;pause.disabled=false;pause.textContent='Duraklat';
+ status.textContent='Engelden önce zıpla. Uçan nöbetçinin altından koş.';
+}
+function requestJump(){
+ if(phase==='running')buffer=.12;
+}
+function togglePause(){
+ if(phase==='running'){clearDirections();phase='paused';pause.textContent='Sürdür';status.textContent='Koşu duraklatıldı.'}
+ else if(phase==='paused'){phase='running';last=undefined;pause.textContent='Duraklat';status.textContent='Parkur devam ediyor.'}
+}
+start.onclick=begin;jump.onclick=requestJump;pause.onclick=togglePause;
+canvas.onpointerdown=requestJump;
+function clearDirections(){directions.left.clear();directions.right.clear()}
+for(const side of ['left','right']){
+ const control=byId(side);
+ const release=e=>directions[side].delete(e.pointerId);
+ control.onpointerdown=e=>{
+  if(phase!=='running')return;
+  e.preventDefault();control.setPointerCapture(e.pointerId);directions[side].add(e.pointerId);
+ };
+ control.onpointerup=release;control.onpointercancel=release;control.onlostpointercapture=release;
+}
+const arrowSide={ArrowLeft:'left',ArrowRight:'right'};
+window.addEventListener('keydown',e=>{
+ const side=arrowSide[e.code];
+ if(side&&phase==='running'){e.preventDefault();directions[side].add(e.code);return}
+ if(e.repeat)return;
+ if(e.code==='Escape'){togglePause();return}
+ if(e.target.tagName!=='BUTTON'&&(e.code==='Space'||e.code==='ArrowUp')){e.preventDefault();requestJump()}
+});
+window.addEventListener('keyup',e=>{const side=arrowSide[e.code];if(side)directions[side].delete(e.code)});
+window.addEventListener('blur',clearDirections);
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&phase==='running')togglePause()});
+const obstacleNames={crate:'sandık',stone:'kaya',roller:'gezgin teker',crates:'sandık sırası',drone:'uçan nöbetçi'};
+function obstacleRect(o){
+ const shift=o.kind==='roller'?Math.sin(clock*3.4+o.x)*27:0;
+ const lift=o.kind==='drone'?45+Math.sin(clock*3+o.x)*7:0;
+ return {x:o.x+shift,y:o.y-o.h-lift,w:o.w,h:o.h};
+}
+function finish(reason){
+ phase='over';clearDirections();jump.disabled=true;byId('left').disabled=true;byId('right').disabled=true;pause.disabled=true;
+ if(distance()>best){best=distance();try{localStorage.setItem('super-macera-best',String(best))}catch{}}
+ status.textContent=reason+' '+distance()+' m koştun, '+count+' kristal topladın.';
+}
+function advance(dt){
+ clock+=dt;
+ const speed=Math.min(465,285+offset/95);
+ if(buffer>0&&actor.grounded){actor.vy=-650;actor.grounded=false;buffer=0}
+ buffer=Math.max(0,buffer-dt);
+ const oldBottom=actor.y+28;
+ const direction=Number(directions.right.size>0)-Number(directions.left.size>0);
+ offset=Math.max(0,offset+direction*speed*dt);furthest=Math.max(offset,furthest);actor.vy+=1550*dt;actor.y+=actor.vy*dt;actor.grounded=false;
+ const x=offset+actor.x;
+ if(actor.vy>=0){
+  for(const p of platforms){
+   if(x+11>p.x&&x-11<p.x+p.w&&oldBottom<=p.y+.01&&actor.y+28>=p.y){
+    actor.y=p.y-28;actor.vy=0;actor.grounded=true;break;
+   }
+  }
+ }
+ for(const c of crystals){
+  if(!c.taken&&Math.hypot(x-c.x,actor.y+13-c.y)<25){c.taken=true;count++}
+ }
+ extend();
+ stats();
+ for(const obstacle of obstacles){
+  const hit=obstacleRect(obstacle);
+  if(x+9>hit.x&&x-9<hit.x+hit.w&&actor.y+25>hit.y&&actor.y+4<hit.y+hit.h){
+   finish('Çarptığın engel: '+obstacleNames[obstacle.kind]+'.');
+   return;
+  }
+ }
+ if(actor.y>430)finish('Köprüden düştün.');
+}
+function drawObstacle(o){
+ const box=obstacleRect(o),x=box.x-offset,y=box.y;
+ const {w,h}=box;
+ ctx.lineWidth=2;
+ if(o.kind==='drone'){
+  ctx.fillStyle='#684e96';ctx.beginPath();ctx.roundRect(x,y,w,h,11);ctx.fill();
+  ctx.strokeStyle='#382750';ctx.stroke();ctx.fillStyle='#fce59a';ctx.fillRect(x+9,y+9,w-18,6);
+  ctx.strokeStyle='#fce59a';ctx.beginPath();ctx.moveTo(x+8,y-5);ctx.lineTo(x+w-8,y-5);ctx.stroke();
+ }else if(o.kind==='roller'){
+  ctx.fillStyle='#bd5540';ctx.strokeStyle='#64364d';
+  ctx.beginPath();ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+  ctx.beginPath();ctx.moveTo(x+6,y+h/2);ctx.lineTo(x+w-6,y+h/2);ctx.moveTo(x+w/2,y+4);ctx.lineTo(x+w/2,y+h-4);ctx.stroke();
+ }else if(o.kind==='stone'){
+  ctx.fillStyle='#645b81';ctx.strokeStyle='#3c355e';ctx.beginPath();
+  ctx.moveTo(x,y+h);ctx.lineTo(x+6,y+13);ctx.lineTo(x+w*.55,y);ctx.lineTo(x+w-4,y+10);ctx.lineTo(x+w,y+h);
+  ctx.closePath();ctx.fill();ctx.stroke();
+ }else{
+  ctx.fillStyle='#be713d';ctx.strokeStyle='#653a3c';ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);
+  ctx.beginPath();ctx.moveTo(x+4,y+4);ctx.lineTo(x+w-4,y+h-4);ctx.moveTo(x+w-4,y+4);ctx.lineTo(x+4,y+h-4);ctx.stroke();
+  if(o.kind==='crates'){ctx.beginPath();ctx.moveTo(x,y+h/2);ctx.lineTo(x+w,y+h/2);ctx.stroke()}
+ }
+}
+function draw(){
+ const sky=ctx.createLinearGradient(0,0,0,400);sky.addColorStop(0,'#f69683');sky.addColorStop(1,'#ffdf9a');ctx.fillStyle=sky;ctx.fillRect(0,0,840,400);
+ ctx.fillStyle='#fff1bc';ctx.beginPath();ctx.arc(645,90,53,0,Math.PI*2);ctx.fill();
+ for(let layer=0;layer<2;layer++){
+  ctx.fillStyle=layer?'#537e85':'#a17f92';
+  ctx.beginPath();ctx.moveTo(0,400);
+  for(let x=0;x<=840;x+=8){const px=x+offset*(layer?.24:.12);ctx.lineTo(x,260+35*layer+Math.sin(px/100)*36+Math.cos(px/56)*18)}
+  ctx.lineTo(840,400);ctx.fill();
+ }
+ for(const p of platforms){
+  const x=p.x-offset;if(x+p.w<0||x>840)continue;ctx.fillStyle='#34365c';ctx.fillRect(x,p.y,p.w,400-p.y);
+  ctx.fillStyle='#83d5a8';ctx.fillRect(x,p.y,p.w,9);
+  ctx.fillStyle='#6a6580';for(let j=18;j<p.w;j+=39){ctx.fillRect(x+j,p.y+23,17,3)}
+ }
+ for(const c of crystals){
+  if(c.taken||c.x<offset-20||c.x>offset+860)continue;
+  ctx.save();ctx.translate(c.x-offset,c.y);ctx.fillStyle='#ffe072';ctx.strokeStyle='#83536e';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(0,-12);ctx.lineTo(9,0);ctx.lineTo(0,12);ctx.lineTo(-9,0);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+ }
+ for(const o of obstacles)if(o.x>offset-100&&o.x<offset+940)drawObstacle(o);
+ const {x,y}=actor;
+ ctx.fillStyle='#e96d57';ctx.fillRect(x-29,y+10,19,7);
+ ctx.fillStyle='#244351';ctx.beginPath();ctx.roundRect(x-13,y,27,27,9);ctx.fill();
+ ctx.fillStyle='#b7f6da';ctx.fillRect(x-5,y+7,16,8);
+ ctx.fillStyle='#244351';ctx.fillRect(x+5,y+8,3,5);
+ ctx.fillStyle='#ffe697';ctx.fillRect(x-9,y+24,8,4);ctx.fillRect(x+5,y+24,8,4);
+}
+function frame(now){
+ const dt=last===undefined?0:Math.min(.025,(now-last)/1000);last=now;
+ if(phase==='running'&&dt)advance(dt);
+ draw();requestAnimationFrame(frame);
+}
+reset();requestAnimationFrame(frame);
+</script>
+</html>
